@@ -1,0 +1,45 @@
+# Ergänzung zu Fliks' docker-compose.yml. Dieses Repo als Ordner jf2fliks/ neben Fliks' docker-compose.yml klonen:
+#   git clone https://github.com/DasEric/Jellyfin-to-Fliks-migration jf2fliks
+# und immer beide Dateien angeben:
+#   docker compose -f docker-compose.yml -f jf2fliks/docker-compose.jf2fliks.yml ...
+# Relative Pfade gelten ab dem Ordner von Fliks' docker-compose.yml.
+
+services:
+  # Fliks selbst ist nicht mehr direkt erreichbar, Caddy übernimmt Port 4848.
+  # (`!reset` braucht Docker Compose 2.24+. Bei älterem Compose die ports-Zeilen in Fliks' Datei löschen.)
+  fliks:
+    ports: !reset []
+
+  jf2fliks-caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - '4848:4848'
+    volumes:
+      - ./jf2fliks/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on:
+      - fliks
+      - jf2fliks-shim
+
+  jf2fliks-shim:
+    image: ghcr.io/daseric/jellyfin-to-fliks-migration:latest
+    # Statt des fertigen Images selbst bauen: die image-Zeile durch `build: ./jf2fliks` ersetzen.
+    restart: unless-stopped
+    command: ['shim']
+    env_file: ./jf2fliks/.env
+    volumes:
+      - ./jf2fliks/data:/data
+    depends_on:
+      - fliks
+
+  # Läuft nur auf Abruf:
+  #   docker compose -f docker-compose.yml -f jf2fliks/docker-compose.jf2fliks.yml run --rm jf2fliks-migrate migrate --dry-run
+  jf2fliks-migrate:
+    image: ghcr.io/daseric/jellyfin-to-fliks-migration:latest
+    profiles: ['migrate']
+    env_file: ./jf2fliks/.env
+    volumes:
+      - ./jf2fliks/data:/data
+      # ANPASSEN: der Config-Ordner deines Jellyfin-Containers (der, der dort auf /config gemountet ist).
+      # Nur lesend; das Tool kopiert jellyfin.db und öffnet nur die Kopie.
+      - /pfad/zu/jellyfin/config:/jellyfin-config:ro

@@ -1,0 +1,4 @@
+aiohttp==3.12.15
+bcrypt==4.3.0
+httpx==0.28.1
+psycopg[binary]==3.2.10

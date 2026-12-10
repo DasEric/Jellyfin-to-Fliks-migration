@@ -1,0 +1,11 @@
+# Zugangsdaten
+.env
+
+# Berichte und jellyfin-passwords.json (enthält Passwort-Hashes!)
+data/
+
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/

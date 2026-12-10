@@ -1,0 +1,16 @@
+# Port 4848 gehört jetzt Caddy. Nur der Login geht über den Shim, alles andere direkt zu Fliks.
+:4848 {
+	@login {
+		method POST
+		path /api/auth/login
+	}
+	handle @login {
+		reverse_proxy jf2fliks-shim:8080
+	}
+	handle {
+		# flush_interval -1: Server-Sent Events und Streams sofort durchreichen
+		reverse_proxy fliks:4848 {
+			flush_interval -1
+		}
+	}
+}
