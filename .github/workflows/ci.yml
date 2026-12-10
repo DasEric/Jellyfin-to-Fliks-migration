@@ -13,9 +13,6 @@ on:
 permissions:
   contents: read
 
-env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/jellyfin-to-fliks-migration
-
 jobs:
   test:
     name: Unit-Tests
@@ -46,6 +43,8 @@ jobs:
           docker image inspect ghcr.io/fliks-app/fliks:latest \
             --format 'Fliks {{index .Config.Labels "org.opencontainers.image.version"}} ({{.Id}})' || true
       - name: Postgres + Fliks-Schema + Fake-Jellyfin + Import + Login über Shim
+        env:
+          JF2FLIKS_IMAGE: jf2fliks:test
         run: bash tests/e2e/run.sh
 
   publish:
@@ -65,10 +64,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # Docker verlangt Kleinbuchstaben, der GitHub-Name (DasEric) hat große.
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/jellyfin-to-fliks-migration" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ${{ env.IMAGE }}
+          images: ${{ steps.name.outputs.image }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
             type=semver,pattern={{version}}

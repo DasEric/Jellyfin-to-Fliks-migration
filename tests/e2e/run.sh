@@ -2,13 +2,13 @@
 # End-to-end test: real Fliks schema and server, a fake Jellyfin, the jf2fliks image.
 #
 #   tests/e2e/run.sh                      # jf2fliks:test must be built: docker build -t jf2fliks:test .
-#   IMAGE=... FLIKS_IMAGE=... tests/e2e/run.sh
+#   JF2FLIKS_IMAGE=... FLIKS_IMAGE=... tests/e2e/run.sh
 #
 # Everything runs in containers on a private network; nothing is published on the host.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1   # Git Bash on Windows: keep /container/paths as they are
 
-IMAGE="${IMAGE:-jf2fliks:test}"
+JF2FLIKS_IMAGE="${JF2FLIKS_IMAGE:-jf2fliks:test}"
 FLIKS_IMAGE="${FLIKS_IMAGE:-ghcr.io/fliks-app/fliks:latest}"
 P="jf2fliks-e2e"
 HERE="$(cd "$(dirname "$0")/.." && (pwd -W 2>/dev/null || pwd))"   # the tests/ folder
@@ -45,44 +45,44 @@ docker run --rm --network $P "${DB[@]}" -e DB_ADMIN_USERNAME=fliks -e DB_ADMIN_P
 docker run --rm --network $P "${DB[@]}" "$FLIKS_IMAGE" fliks-server migrate 2>&1 | tail -1
 
 step "jf2fliks check auf leerem Schema"
-docker run --rm --network $P "${DB[@]}" "$IMAGE" check
+docker run --rm --network $P "${DB[@]}" "$JF2FLIKS_IMAGE" check
 
 step "Testdaten"
 docker exec -i $P-pg psql -U fliks -d fliks -v ON_ERROR_STOP=1 -q < "$(dirname "$0")/fixtures.sql"
 
 step "Fake-Jellyfin"
 docker run -d --name $P-jellyfin --network $P -v $P-jfconfig:/jfconfig -v "$HERE:/tests:ro" \
-  --entrypoint python "$IMAGE" /tests/e2e/fake_jellyfin.py /jfconfig /tests/dotnet_vectors.tsv >/dev/null
+  --entrypoint python "$JF2FLIKS_IMAGE" /tests/e2e/fake_jellyfin.py /jfconfig /tests/dotnet_vectors.tsv >/dev/null
 
 step "Probelauf (darf nichts schreiben)"
 docker run --rm --network $P "${DB[@]}" "${JF[@]}" -v $P-jfconfig:/jellyfin-config:ro -v $P-data:/data \
-  "$IMAGE" migrate --dry-run
+  "$JF2FLIKS_IMAGE" migrate --dry-run
 n=$(docker exec $P-pg psql -U fliks -d fliks -At -c "SELECT count(*) FROM users")
 [ "$n" = "0" ] || { echo "Probelauf hat $n Benutzer angelegt"; exit 1; }
 echo "ok: Probelauf hat nichts geschrieben"
 
 step "Import"
 docker run --rm --network $P "${DB[@]}" "${JF[@]}" -v $P-jfconfig:/jellyfin-config:ro -v $P-data:/data \
-  "$IMAGE" migrate
+  "$JF2FLIKS_IMAGE" migrate
 docker exec -i $P-pg psql -U fliks -d fliks -v ON_ERROR_STOP=1 -q < "$(dirname "$0")/verify.sql"
 
 step "Import zweimal (darf nichts verdoppeln)"
 docker run --rm --network $P "${DB[@]}" "${JF[@]}" -v $P-jfconfig:/jellyfin-config:ro -v $P-data:/data \
-  "$IMAGE" migrate >/dev/null
+  "$JF2FLIKS_IMAGE" migrate >/dev/null
 docker exec -i $P-pg psql -U fliks -d fliks -v ON_ERROR_STOP=1 -q < "$(dirname "$0")/verify.sql"
 
 step "Fliks-Server, Login-Shim und Caddy (Login auf dem Weg Caddy -> Shim -> Fliks)"
 # The aliases are the service names the repo's Caddyfile and compose file use.
 docker run -d --name $P-fliks --network $P --network-alias fliks "${DB[@]}" -e PORT=4848 "$FLIKS_IMAGE" >/dev/null
 docker run -d --name $P-shim --network $P --network-alias jf2fliks-shim "${DB[@]}" -e FLIKS_URL=http://fliks:4848 \
-  -v $P-data:/data "$IMAGE" shim >/dev/null
+  -v $P-data:/data "$JF2FLIKS_IMAGE" shim >/dev/null
 docker run -d --name $P-caddy --network $P -v "$ROOT/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 >/dev/null
-docker run --rm --network $P -v "$HERE:/tests:ro" --entrypoint python "$IMAGE" \
+docker run --rm --network $P -v "$HERE:/tests:ro" --entrypoint python "$JF2FLIKS_IMAGE" \
   /tests/e2e/login_check.py http://$P-caddy:4848 http://fliks:4848 http://jf2fliks-shim:8080 \
   || { for c in caddy shim fliks; do echo "--- $c"; docker logs $P-$c 2>&1 | tail -20; done; exit 1; }
 
 hash=$(docker exec $P-pg psql -U fliks -d fliks -At -c "SELECT left(\"passwordHash\", 7) FROM users WHERE username='anna'")
 [ "$hash" = '$2b$12$' ] || { echo "anna: Hash-Format $hash"; exit 1; }
-docker run --rm --network $P "${DB[@]}" -v $P-data:/data "$IMAGE" status
+docker run --rm --network $P "${DB[@]}" -v $P-data:/data "$JF2FLIKS_IMAGE" status
 
 echo; echo "E2E: alles ok"
