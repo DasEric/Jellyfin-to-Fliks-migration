@@ -61,6 +61,20 @@ def test_login_is_forwarded_unchanged(tmp_path):
     asyncio.run(_scenario(tmp_path))
 
 
+def test_client_ip_is_what_the_proxy_appended():
+    from aiohttp.test_utils import make_mocked_request
+
+    def ip(xff):
+        headers = {"X-Forwarded-For": xff} if xff is not None else {}
+        return shim.client_ip(make_mocked_request("POST", "/api/auth/login", headers=headers))
+
+    # Nginx Proxy Manager: $proxy_add_x_forwarded_for = what the client sent + the real peer
+    assert ip("6.6.6.6, 192.168.1.50") == "192.168.1.50"
+    assert ip("192.168.1.50") == "192.168.1.50"  # Caddy: one entry
+    assert ip(" 1.2.3.4 , ") == "1.2.3.4"
+    assert ip(None) == ""
+
+
 def test_throttle():
     t = shim.Throttle()
     key = ("1.1.1.1", "x")

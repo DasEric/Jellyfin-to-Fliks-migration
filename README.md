@@ -71,15 +71,41 @@ Danach Fliks einmal neu starten (`dc restart fliks`), damit nichts Altes im Spei
 
 ## 3. Login-Shim aktivieren
 
+Zwei Wege, je nachdem, wie deine Benutzer Fliks öffnen.
+
+### a) Fliks über eine Domain im Nginx Proxy Manager
+
+Fliks bleibt, wie es ist. Nur die Login-Adresse geht über NPM an den Shim.
+
+1. Shim starten, im Netzwerk von Fliks, erreichbar auf dem NAS-Port 8099
+   (Netzwerkname und Pfade anpassen, siehe `docker network ls`):
+   ```bash
+   docker run -d --name jf2fliks-shim --restart unless-stopped --network flisk_default -p 8099:8080 \
+     --env-file jf2fliks/.env -v "$PWD/jf2fliks/data:/data" ghcr.io/daseric/jellyfin-to-fliks-migration:latest shim
+   ```
+   `FLIKS_URL` in der `.env` ist der Fliks-Dienst in diesem Netzwerk, meist `http://fliks:4848`.
+2. NPM → Proxy Hosts → der Eintrag für Fliks → **Custom Locations** → **Add location**:
+   - Location: `/api/auth/login`
+   - Scheme `http`, Forward Hostname/IP: die IP des NAS, Forward Port: `8099`
+3. Prüfen: einmal falsch anmelden über die Domain, dann
+   `docker logs jf2fliks-shim` → eine Zeile `Login von … an Fliks weitergereicht: 401`.
+
+Achtung: Wer Fliks direkt über `IP:4848` öffnet, umgeht den Shim. Diese Geräte melden sich am
+besten über die Domain an, bis ihr Passwort übernommen ist.
+
+### b) Fliks direkt über Port 4848: Caddy davor
+
 ```bash
-dc up -d --build
+dc up -d
 ```
 
 Ab jetzt nimmt Caddy Port 4848 an. Fliks selbst ist nur noch intern erreichbar.
 
+### Für beide Wege
+
 **Einmalig in Fliks** (als Admin, Einstellungen): `trusted_proxies` auf das Docker-Netz setzen,
-z. B. `["172.16.0.0/12"]`. Sonst sieht Fliks alle Logins von derselben IP (Caddy) und die
-Fehlversuch-Sperre trifft alle gleichzeitig.
+z. B. `["172.16.0.0/12"]`. Sonst sieht Fliks alle Logins von derselben IP (Shim, Caddy, NPM) und
+die Fehlversuch-Sperre trifft alle gleichzeitig.
 
 Ein Benutzer meldet sich jetzt mit seinem Jellyfin-Passwort in Fliks an. Der Shim prüft es gegen
 den alten Hash und speichert es als normales Fliks-Passwort. Danach ist es ein ganz normales Fliks-Konto.

@@ -74,8 +74,13 @@ class Throttle:
 
 
 def client_ip(request: web.Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For", "")
-    return forwarded.split(",")[0].strip() or (request.remote or "")
+    """The address the proxy in front of the shim saw.
+
+    That proxy (Nginx Proxy Manager, Caddy) appends the real peer as the LAST entry; earlier entries
+    come from the client and could be forged to dodge the throttle.
+    """
+    entries = [e.strip() for e in request.headers.get("X-Forwarded-For", "").split(",") if e.strip()]
+    return entries[-1] if entries else (request.remote or "")
 
 
 async def migrate_if_pending(app: web.Application, username: str, password: str, ip: str) -> None:
@@ -124,12 +129,16 @@ async def login(request: web.Request) -> web.StreamResponse:
         payload = {}
     username = payload.get("username") if isinstance(payload, dict) else None
     password = payload.get("password") if isinstance(payload, dict) else None
+    ip = client_ip(request)
     if isinstance(username, str) and isinstance(password, str) and username and password:
         try:
-            await migrate_if_pending(request.app, username, password, client_ip(request))
+            await migrate_if_pending(request.app, username, password, ip)
         except Exception:  # the login itself must still reach Fliks
             log.exception("Passwort-Übernahme fehlgeschlagen")
-    return await forward(request, body)
+    response = await forward(request, body)
+    # No username in this line: it only shows that logins reach the shim (proxy set up right).
+    log.info("Login von %s an Fliks weitergereicht: %s", ip, response.status)
+    return response
 
 
 async def forward(request: web.Request, body: bytes) -> web.Response:
