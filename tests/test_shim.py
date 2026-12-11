@@ -61,6 +61,72 @@ def test_login_is_forwarded_unchanged(tmp_path):
     asyncio.run(_scenario(tmp_path))
 
 
+async def _preflight(tmp_path):
+    seen = {}
+
+    async def fake_preflight(req):
+        seen["origin"] = req.headers.get("Origin")
+        seen["method"] = req.headers.get("Access-Control-Request-Method")
+        return web.Response(status=204, headers={
+            "Access-Control-Allow-Origin": "capacitor://localhost",
+            "Access-Control-Allow-Methods": "POST",
+            "Access-Control-Allow-Credentials": "true",
+        })
+
+    upstream = web.Application()
+    upstream.router.add_route("OPTIONS", "/api/auth/login", fake_preflight)
+    up_runner, up_url = await _start(upstream)
+
+    cfg = Config("", "", "", "", PathMap.parse(""), str(tmp_path), up_url, True, True)
+    app = web.Application()
+    app["cfg"], app["hashes"], app["throttle"] = cfg, shim.Hashes(cfg.hashes_file), shim.Throttle()
+    app.router.add_route("OPTIONS", "/api/auth/login", shim.preflight)
+    app.on_startup.append(shim._startup)
+    app.on_cleanup.append(shim._cleanup)
+    shim_runner, shim_url = await _start(app)
+    try:
+        async with ClientSession() as s:
+            async with s.options(shim_url + "/api/auth/login", headers={
+                "Origin": "capacitor://localhost",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "content-type",
+            }) as resp:
+                assert resp.status == 204
+                assert resp.headers["Access-Control-Allow-Origin"] == "capacitor://localhost"
+                assert resp.headers["Access-Control-Allow-Credentials"] == "true"
+        assert seen == {"origin": "capacitor://localhost", "method": "POST"}
+    finally:
+        await shim_runner.cleanup()
+        await up_runner.cleanup()
+
+
+def test_the_apps_preflight_reaches_fliks(tmp_path):
+    """The mobile apps' WebView asks OPTIONS before the login; Fliks must answer it."""
+    asyncio.run(_preflight(tmp_path))
+
+
+def test_serve_routes_the_preflight():
+    routes = {(r.method, r.resource.canonical) for r in _app_routes()}
+    assert ("OPTIONS", "/api/auth/login") in routes
+    assert ("POST", "/api/auth/login") in routes
+
+
+def _app_routes():
+    captured = {}
+
+    def fake_run_app(app, **kwargs):
+        captured["app"] = app
+
+    original = web.run_app
+    shim.web.run_app = fake_run_app
+    try:
+        cfg = Config("", "", "", "", PathMap.parse(""), "/tmp", "http://fliks", True, True)
+        shim.serve(cfg)
+    finally:
+        shim.web.run_app = original
+    return list(captured["app"].router.routes())
+
+
 def test_client_ip_is_what_the_proxy_appended():
     from aiohttp.test_utils import make_mocked_request
 

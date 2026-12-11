@@ -141,6 +141,17 @@ async def login(request: web.Request) -> web.StreamResponse:
     return response
 
 
+async def preflight(request: web.Request) -> web.StreamResponse:
+    """The CORS preflight of the login, answered by Fliks itself.
+
+    The iOS/Android apps run the web client in a WebView whose origin is not the server's
+    (capacitor://localhost), so the WebView asks `OPTIONS /api/auth/login` before every login.
+    A proxy that sends the whole login path here (Nginx Proxy Manager's custom location) sends
+    that too; without this route the shim answered 405 and the app showed "server not reachable".
+    """
+    return await forward(request, b"")
+
+
 async def forward(request: web.Request, body: bytes) -> web.Response:
     cfg: Config = request.app["cfg"]
     headers = CIMultiDict(
@@ -181,6 +192,7 @@ def serve(cfg: Config, port: int = 8080) -> None:
     app["hashes"] = Hashes(cfg.hashes_file)
     app["throttle"] = Throttle()
     app.router.add_post("/api/auth/login", login)
+    app.router.add_route("OPTIONS", "/api/auth/login", preflight)
     app.router.add_get("/healthz", health)
     app.on_startup.append(_startup)
     app.on_cleanup.append(_cleanup)
